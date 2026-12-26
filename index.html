@@ -751,15 +751,18 @@ function syncFromCloud(id){
   }).catch(function(e){ console.warn("Sinkronisasi cloud gagal:", e); });
 }
 
+function finishLogin(fbUser, providerKey){
+  var id = fbMapUser(fbUser, providerKey);
+  return syncFromCloud(id).then(function(){ ent(id); });
+}
+
+// Pakai signInWithRedirect: lebih stabil di browser HP (tidak diblokir popup blocker),
+// hasilnya diproses lewat getRedirectResult() di bawah setelah halaman dimuat ulang.
 function googleLogin(){
   if(!fbAuth){ alert("Firebase belum siap, coba lagi."); return; }
   var provider = new firebase.auth.GoogleAuthProvider();
-  fbAuth.signInWithPopup(provider).then(function(res){
-    var id = fbMapUser(res.user, "google");
-    syncFromCloud(id).then(function(){ ent(id); });
-  }).catch(function(e){
+  fbAuth.signInWithRedirect(provider).catch(function(e){
     console.error(e);
-    if(e && e.code === "auth/popup-closed-by-user") return;
     alert("Login Google gagal: " + (e && e.message ? e.message : "coba lagi."));
   });
 }
@@ -767,12 +770,8 @@ function googleLogin(){
 function facebookLogin(){
   if(!fbAuth){ alert("Firebase belum siap, coba lagi."); return; }
   var provider = new firebase.auth.FacebookAuthProvider();
-  fbAuth.signInWithPopup(provider).then(function(res){
-    var id = fbMapUser(res.user, "facebook");
-    syncFromCloud(id).then(function(){ ent(id); });
-  }).catch(function(e){
+  fbAuth.signInWithRedirect(provider).catch(function(e){
     console.error(e);
-    if(e && e.code === "auth/popup-closed-by-user") return;
     if(e && e.code === "auth/operation-not-allowed"){
       alert("Login Facebook belum diaktifkan di akun ini. Silakan gunakan Google untuk saat ini.");
       return;
@@ -805,6 +804,26 @@ window.logout = function(){
   if(fbAuth && fbAuth.currentUser){ fbAuth.signOut().catch(function(){}); }
   _origLogout();
 };
+
+// Proses hasil redirect login (Google/Facebook) setelah halaman dimuat ulang.
+if(fbAuth){
+  fbAuth.getRedirectResult().then(function(result){
+    if(result && result.user){
+      var pd = (result.user.providerData && result.user.providerData[0]) || {};
+      var providerKey = (pd.providerId || "").indexOf("facebook") > -1 ? "facebook" : "google";
+      finishLogin(result.user, providerKey);
+    }
+  }).catch(function(e){
+    console.error("Redirect sign-in error:", e);
+    if(e && e.code === "auth/operation-not-allowed"){
+      alert("Login Facebook belum diaktifkan di akun ini. Silakan gunakan Google untuk saat ini.");
+      return;
+    }
+    if(e && e.code){
+      alert("Login gagal: " + (e.message || "coba lagi."));
+    }
+  });
+}
 })();
 </script>
 
