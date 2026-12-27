@@ -751,18 +751,31 @@ function syncFromCloud(id){
   }).catch(function(e){ console.warn("Sinkronisasi cloud gagal:", e); });
 }
 
+var LOGGING_IN = false;
 function finishLogin(fbUser, providerKey){
-  var id = fbMapUser(fbUser, providerKey);
-  return syncFromCloud(id).then(function(){ ent(id); });
+  if(LOGGING_IN) return;
+  var id = providerKey + ":" + fbUser.uid;
+  if(typeof CU !== "undefined" && CU === id) return; // sudah login sebagai user ini
+  LOGGING_IN = true;
+  fbMapUser(fbUser, providerKey);
+  syncFromCloud(id).then(function(){ LOGGING_IN = false; ent(id); }).catch(function(){ LOGGING_IN = false; });
 }
 
-// Pakai signInWithRedirect: lebih stabil di browser HP (tidak diblokir popup blocker),
-// hasilnya diproses lewat getRedirectResult() di bawah setelah halaman dimuat ulang.
 function googleLogin(){
   if(!fbAuth){ alert("Firebase belum siap, coba lagi."); return; }
   var provider = new firebase.auth.GoogleAuthProvider();
-  fbAuth.signInWithRedirect(provider).catch(function(e){
+  fbAuth.signInWithPopup(provider).then(function(res){
+    finishLogin(res.user, "google");
+  }).catch(function(e){
     console.error(e);
+    if(e && (e.code === "auth/popup-closed-by-user" || e.code === "auth/cancelled-popup-request")) return;
+    if(e && e.code === "auth/popup-blocked"){
+      // fallback kalau popup diblokir browser: pakai redirect penuh
+      fbAuth.signInWithRedirect(provider).catch(function(e2){
+        alert("Login Google gagal: " + (e2 && e2.message ? e2.message : "coba lagi."));
+      });
+      return;
+    }
     alert("Login Google gagal: " + (e && e.message ? e.message : "coba lagi."));
   });
 }
@@ -770,10 +783,19 @@ function googleLogin(){
 function facebookLogin(){
   if(!fbAuth){ alert("Firebase belum siap, coba lagi."); return; }
   var provider = new firebase.auth.FacebookAuthProvider();
-  fbAuth.signInWithRedirect(provider).catch(function(e){
+  fbAuth.signInWithPopup(provider).then(function(res){
+    finishLogin(res.user, "facebook");
+  }).catch(function(e){
     console.error(e);
+    if(e && (e.code === "auth/popup-closed-by-user" || e.code === "auth/cancelled-popup-request")) return;
     if(e && e.code === "auth/operation-not-allowed"){
       alert("Login Facebook belum diaktifkan di akun ini. Silakan gunakan Google untuk saat ini.");
+      return;
+    }
+    if(e && e.code === "auth/popup-blocked"){
+      fbAuth.signInWithRedirect(provider).catch(function(e2){
+        alert("Login Facebook gagal: " + (e2 && e2.message ? e2.message : "coba lagi."));
+      });
       return;
     }
     alert("Login Facebook gagal: " + (e && e.message ? e.message : "coba lagi."));
@@ -805,23 +827,22 @@ window.logout = function(){
   _origLogout();
 };
 
-// Proses hasil redirect login (Google/Facebook) setelah halaman dimuat ulang.
+// Jaring pengaman: tetap pantau status login Firebase (menangkap hasil redirect/popup
+// yang tertunda, dan auto-login lagi kalau sesi Google/Facebook sebelumnya masih tersimpan).
 if(fbAuth){
-  fbAuth.getRedirectResult().then(function(result){
-    if(result && result.user){
-      var pd = (result.user.providerData && result.user.providerData[0]) || {};
-      var providerKey = (pd.providerId || "").indexOf("facebook") > -1 ? "facebook" : "google";
-      finishLogin(result.user, providerKey);
-    }
-  }).catch(function(e){
+  fbAuth.onAuthStateChanged(function(fbUser){
+    if(!fbUser) return;
+    var pd = (fbUser.providerData && fbUser.providerData[0]) || {};
+    var providerKey = (pd.providerId || "").indexOf("facebook") > -1 ? "facebook" : "google";
+    finishLogin(fbUser, providerKey);
+  });
+  fbAuth.getRedirectResult().catch(function(e){
     console.error("Redirect sign-in error:", e);
     if(e && e.code === "auth/operation-not-allowed"){
       alert("Login Facebook belum diaktifkan di akun ini. Silakan gunakan Google untuk saat ini.");
       return;
     }
-    if(e && e.code){
-      alert("Login gagal: " + (e.message || "coba lagi."));
-    }
+    if(e && e.code){ alert("Login gagal: " + (e.message || "coba lagi.")); }
   });
 }
 })();
